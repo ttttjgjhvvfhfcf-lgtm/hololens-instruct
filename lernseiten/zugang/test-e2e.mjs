@@ -76,7 +76,9 @@ const neuerKontext = async () => {
   const fehler = [];
   ctx.on('page', (pg) => {
     pg.on('pageerror', (e) => fehler.push('pageerror: ' + e.message));
-    pg.on('console', (m) => { if (m.type() === 'error' && !/fonts\.(googleapis|gstatic)/.test(m.location().url) && !BEKANNT.test(m.location().url)) fehler.push('console: ' + m.text() + ' ' + m.location().url); });
+    // Auf den Seiten des Portals darf nichts von fremden Servern fehlschlagen (sie laden nichts davon). Ausgenommen ist nur das Rohmaterial in quellen/ (Originale, die niemand aufruft): Es nennt noch Google Fonts
+    // und cdnjs; das klappt im Netz und schlägt nur in gesperrten Netzen fehl.
+    pg.on('console', (m) => { const u = m.location().url; if (m.type() === 'error' && !(/\/quellen\//.test(pg.url()) && /fonts\.(googleapis|gstatic)|cdnjs\.cloudflare/.test(u)) && !BEKANNT.test(u)) fehler.push('console: ' + m.text() + ' ' + u); });
     pg.on('response', (r) => { const u = r.url(); if (u.startsWith(BASE) && r.status() >= 400 && !BEKANNT.test(u)) fehler.push(`HTTP ${r.status()} ${u}`); });
   });
   return { ctx, fehler };
@@ -283,6 +285,22 @@ try {
           const fremd = [...new Set(log)].filter((p) => !erlaubt.test(p) && !/favicon/.test(p));
           ok(fremd.length === 0, 'der Server sah nur Anmeldeseite, Symbole und verschlüsselte Dateien', fremd.slice(0, 5).join(' | '));
         }
+      }
+
+      /* 4b) Schriften: kommen über den Service Worker (kein Abruf bei Google) und beim zweiten Seitenwechsel ohne Rückfrage beim Server (Browser-Cache, siehe SCHRIFT in sw.js) ------ */
+      if (!LIVE) {
+        const schriftName = BASISPFAD + 'inhalt/' + (await S.dateiname('shared/fonts/inter-latin.woff2')) + '.enc';
+        const s1 = await ctx.newPage();
+        await s1.goto(BASE + 'faecher/aee/drehstromnetze.html'); await s1.waitForSelector('#hub-konto');
+        await s1.waitForLoadState('networkidle').catch(() => {}); await s1.close();
+        const vorSchrift = log.length;
+        const s2 = await ctx.newPage();
+        await s2.goto(BASE + 'faecher/aee/dreiphasenwechselspannung.html'); await s2.waitForSelector('#hub-konto');
+        await s2.waitForLoadState('networkidle').catch(() => {});
+        const interDa = await s2.evaluate(() => [...document.fonts].some((f) => f.family.includes('Inter') && f.status === 'loaded'));
+        await s2.close();
+        ok(interDa, 'die Schrift Inter kommt über den Service Worker (lokal, kein Abruf bei Google)');
+        ok(!log.slice(vorSchrift).includes(schriftName), 'Schriftdatei: beim zweiten Seitenwechsel keine Rückfrage beim Server (sonst käme die Schrift nach dem ersten Zeichnen und der Text spränge)', log.slice(vorSchrift).filter((u) => /\.woff2|inhalt\//.test(u)).length + ' Abrufe');
       }
 
       /* 5) Ohne Netz: bereits geöffnete Seiten kommen aus dem verschlüsselten Zwischenspeicher ------ */
