@@ -22,6 +22,11 @@ der Browser die Seiten beim Aufruf; sie sehen und funktionieren genau wie vorher
   Serverfehlern. Die Seiten stehen in `sw.js` (`hinweis()`), sind eigenständig und hell/dunkel wie das Portal. Bilder, Skripte und Daten bekommen weiter nur Text mit dem Statuscode.
   Die Anmeldeseite meldet „Du bist offline“ bzw. „Die Anmeldedaten konnten nicht geladen werden“ mit „Erneut versuchen“ und macht von selbst weiter, wenn das Netz zurück ist.
   Fehlerhafte Eingaben kennzeichnet sie auch für Vorlese-Programme (`aria-invalid`); wer über einen Link von außen kommt, liest, dass es nach der Anmeldung mit dieser Seite weitergeht.
+- **Nichts von außen:** Nach der Anmeldung lädt keine Seite etwas von einem fremden Server. Schriften, Formeln und Skripte liegen im verschlüsselten Bestand (Näheres in `klar/README.md`, „Schriften und Bibliotheken“).
+  Ein Skript von einem fremden Server liefe im selben Ursprung und könnte den gemerkten Schlüssel lesen; und Schriften und Formeln fehlten ohne Netz. Früher kamen die Schriften von Google Fonts und drei Seiten holten Bibliotheken von cdnjs.
+  Einzige Einbettung von außen ist ein GeoGebra-Fenster in einem aufklappbaren Abschnitt einer Seite; es lädt erst beim Aufklappen. `klar/tools/test-lokal.mjs` prüft das.
+  Schriftdateien holt `sw.js` über den normalen Browser-Cache (GitHub Pages erlaubt 10 Minuten) statt wie alle anderen Dateien mit einer Rückfrage bei jedem Seitenwechsel (`SCHRIFT`): So ist die Schrift beim ersten Zeichnen schon da und der Text springt nicht
+  von der Ersatzschrift um. `zugang/test-e2e.mjs` prüft das (Abschnitt 4b).
 
 ## Was liegt wo
 

@@ -81,9 +81,13 @@ function nichtGefunden(nav) {
              : text(404, 'Nicht gefunden.');
 }
 
-// Verschlüsselte Datei holen: immer beim Server nachfragen (ETag), nur ohne Netz aus dem Zwischenspeicher
-function holen(url) {
-  return fetch(url, { cache: 'no-cache' }).then(function (a) {
+// Schriftdateien ändern sich praktisch nie: Sie kommen über den normalen Browser-Cache (GitHub Pages erlaubt 10 Minuten) statt mit einer Rückfrage bei jedem Seitenwechsel.
+// Sonst wartet jede Seite eine Rückfrage lang auf ihre Schrift und springt von der Ersatzschrift um (gemessen bei 80–150 ms Rückfragezeit: Schrift beim ersten Zeichnen nie rechtzeitig da).
+var SCHRIFT = /^shared\/(?:fonts|katex\/fonts)\/[^\/]+\.woff2$/;
+
+// Verschlüsselte Datei holen: immer beim Server nachfragen (ETag), nur ohne Netz aus dem Zwischenspeicher; schnell = Browser-Cache zulassen (nur für Schriften)
+function holen(url, schnell) {
+  return fetch(url, schnell ? undefined : { cache: 'no-cache' }).then(function (a) {
     if (a.ok) { var kopie = a.clone(); self.caches.open(CACHE).then(function (c) { return c.put(url, kopie); }).catch(function () {}); }
     return a;
   }, function () {
@@ -111,7 +115,7 @@ function bedienen(req, u, rel) {
       }
       return nav ? zurAnmeldung(rel, u.search, false) : text(401, 'Bitte anmelden.');
     }
-    return bestandUrl(st, rel).then(holen).then(function (a) {
+    return bestandUrl(st, rel).then(function (u2) { return holen(u2, SCHRIFT.test(rel)); }).then(function (a) {
       if (!a) return keinNetz(nav, 'Diese Seite wurde auf diesem Gerät noch nicht geöffnet und ist darum nicht gespeichert.');
       if (a.status === 404) {
         // Fehlt die Datei, oder passt der Schlüssel zu keinem Bestand mehr? Die Dateiliste ist immer da, wenn der Schlüssel stimmt.
