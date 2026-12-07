@@ -96,5 +96,6 @@ Repositorys; das alte Repository kann auf privat gestellt werden (dabei wird die
   möglicherweise in Suchmaschinen oder Web-Archiven. Ist das Repository öffentlich, kann man sie dort lesen. Wirklich entfernen lässt sich das nur mit einem neuen Repository
   oder einem privaten Repository (GitHub Pages aus privaten Repositories braucht einen Tarif, der das erlaubt).
 - Alle Seiten unter derselben `…github.io`-Adresse teilen sich den Browser-Speicher. Fremde Skripte auf anderen Projektseiten derselben Adresse könnten den gemerkten Schlüssel lesen,
-  ebenso die Einträge des Notentrackers (Seite „Noten“: persönliche Notenstände, nur im Browser gespeichert, nie gesendet; Sicherung als Datei möglich).
+  ebenso die Einträge des Notentrackers (Seite „Noten“: persönliche Notenstände, nur im Browser gespeichert, nie gesendet; Sicherung als Datei möglich)
+  und die Rekorde und Einstellungen der beiden Apps unter „Artifacts“ (Meme-Arcade, Edelwort: ebenfalls nur im Browser gespeichert, nie gesendet).
 - Der Service Worker braucht HTTPS und einen normalen (nicht privaten Firefox-)Browser.
