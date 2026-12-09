@@ -177,7 +177,8 @@ try {
     await page.click('#zeigen');
     ok((await page.getAttribute('#pw', 'type')) === 'text', 'Passwort lässt sich anzeigen');
 
-    // Richtig anmelden (Schreibweise egal) -> Ziel der Anfrage
+    // Richtig anmelden (Schreibweise egal) -> Ziel der Anfrage; „Angemeldet bleiben“ ist nicht vorausgewählt (sonst gelten 12 Stunden), hier wird es für die 30 Tage angehakt
+    await page.check('#bleiben');
     await page.fill('#pw', ' ' + PW.toUpperCase() + ' ');
     await page.click('#los');
     await page.waitForSelector('#hub-konto', { timeout: 25000 });
@@ -251,7 +252,9 @@ try {
 
         /* 4) Jede Seite so wie vorher: Text gleich dem lokal geöffneten Klartext --------------------- */
         const Q = '?zeit=2026-11-24T10:15';
-        const festerZufall = () => { Math.random = () => 0.42; };   // manche Seiten zeigen eine zufällige Formel
+        // manche Seiten zeigen eine zufällige Formel; ausgenommen die Apps unter artifacts/: Mit einem festen Zufallswert bleibt die Meme-Arcade in einer Schleife hängen, ihre Seite lädt dann nie.
+        // Rahmen (iframe) bleiben auch ausgenommen: Das Skript läuft zuerst im leeren Anfangsdokument (about:blank), dessen Fenster beim Laden der App gleichen Ursprungs weiterlebt.
+        const festerZufall = () => { if (window !== window.top || /\/artifacts\//.test(location.pathname)) return; Math.random = () => 0.42; };
         const vk = await neuerKontext();                              // eigener angemeldeter Browser ohne Verlauf (zuletzt geöffnet, letzte Suchen)
         await vk.ctx.addInitScript(festerZufall);
         const vp = await vk.ctx.newPage();
@@ -267,8 +270,10 @@ try {
         // Die Simulationen (sim/) sind Animationen: Winkel und Spannungen ändern sich laufend. Dort zählt der Text ohne Zahlen.
         const zahlenlos = (t) => t.replace(/-?\d+(?:[.,]\d+)?/g, '#').replace(/\s+/g, ' ');
         const text = async (pg, url) => { await pg.goto(url, { waitUntil: 'load' }); await pg.waitForTimeout(500); return pg.evaluate(() => { document.querySelectorAll('#konto,#hub-konto').forEach((e) => e.remove()); return document.body.innerText.replace(/\s+/g, ' ').trim(); }); };
+        const EDELWORT = 'artifacts/edelwort/spiel.html';   // holt sein Wörterbuch mit fetch: per file:// (Vergleichsseite) geht das nicht; es wird darum unten für sich geprüft
         for (const p of alle) {
           const a = await text(vp, BASE + p + Q);
+          if (p === EDELWORT) { if (a.length < 100) leer.push(p); continue; }
           const lp = await lokal.newPage();
           const b = await text(lp, pathToFileURL(path.join(KLAR, p)).href + Q);
           await lp.close();
@@ -276,8 +281,14 @@ try {
           if (a.length < 100) leer.push(p);
         }
         await lokal.close();
+        if (alle.includes(EDELWORT)) {
+          await vp.goto(BASE + EDELWORT, { waitUntil: 'load' });
+          const geladen = await vp.waitForFunction(() => { const s = document.getElementById('screen'); return !!s && !!s.innerText && !/Wörterbuch wird geladen/.test(s.innerText); }, null, { timeout: 20000 }).then(() => true, () => false);
+          const et = geladen ? await vp.evaluate(() => document.getElementById('screen').innerText) : '';
+          ok(/Tagesrätsel starten/.test(et) && !/ließ sich nicht laden/.test(et), 'Edelwort holt sein Wörterbuch über den Service Worker (entschlüsselt, Startseite da)', et.slice(0, 80));
+        }
         ok(leer.length === 0, `alle ${alle.length} Seiten haben Inhalt`, leer.join(', '));
-        ok(verschiedeneSeiten.length === 0, `alle ${alle.length} Seiten zeigen denselben Text wie ohne Anmeldung`, verschiedeneSeiten.join(' | '));
+        ok(verschiedeneSeiten.length === 0, `alle ${alle.length} Seiten zeigen denselben Text wie ohne Anmeldung (Edelwort wird oben für sich geprüft)`, verschiedeneSeiten.join(' | '));
         ok(vk.fehler.length === 0, 'keine Fehler beim Aufruf aller Seiten', vk.fehler.slice(0, 5).join(' | '));
         await vk.ctx.close();
         if (!LIVE) {
