@@ -252,9 +252,9 @@ try {
 
         /* 4) Jede Seite so wie vorher: Text gleich dem lokal geöffneten Klartext --------------------- */
         const Q = '?zeit=2026-11-24T10:15';
-        // manche Seiten zeigen eine zufällige Formel; ausgenommen die Apps unter artifacts/: Mit einem festen Zufallswert bleibt die Meme-Arcade in einer Schleife hängen, ihre Seite lädt dann nie.
+        // manche Seiten zeigen eine zufällige Formel; ausgenommen die Apps unter apps/: Mit einem festen Zufallswert bleibt die Meme-Arcade in einer Schleife hängen, ihre Seite lädt dann nie.
         // Rahmen (iframe) bleiben auch ausgenommen: Das Skript läuft zuerst im leeren Anfangsdokument (about:blank), dessen Fenster beim Laden der App gleichen Ursprungs weiterlebt.
-        const festerZufall = () => { if (window !== window.top || /\/artifacts\//.test(location.pathname)) return; Math.random = () => 0.42; };
+        const festerZufall = () => { if (window !== window.top || /\/apps\//.test(location.pathname)) return; Math.random = () => 0.42; };
         const vk = await neuerKontext();                              // eigener angemeldeter Browser ohne Verlauf (zuletzt geöffnet, letzte Suchen)
         await vk.ctx.addInitScript(festerZufall);
         const vp = await vk.ctx.newPage();
@@ -270,7 +270,7 @@ try {
         // Die Simulationen (sim/) sind Animationen: Winkel und Spannungen ändern sich laufend. Dort zählt der Text ohne Zahlen.
         const zahlenlos = (t) => t.replace(/-?\d+(?:[.,]\d+)?/g, '#').replace(/\s+/g, ' ');
         const text = async (pg, url) => { await pg.goto(url, { waitUntil: 'load' }); await pg.waitForTimeout(500); return pg.evaluate(() => { document.querySelectorAll('#konto,#hub-konto').forEach((e) => e.remove()); return document.body.innerText.replace(/\s+/g, ' ').trim(); }); };
-        const EDELWORT = 'artifacts/edelwort/spiel.html';   // holt sein Wörterbuch mit fetch: per file:// (Vergleichsseite) geht das nicht; es wird darum unten für sich geprüft
+        const EDELWORT = 'apps/edelwort/spiel.html';   // holt sein Wörterbuch mit fetch: per file:// (Vergleichsseite) geht das nicht; es wird darum unten für sich geprüft
         for (const p of alle) {
           const a = await text(vp, BASE + p + Q);
           if (p === EDELWORT) { if (a.length < 100) leer.push(p); continue; }
