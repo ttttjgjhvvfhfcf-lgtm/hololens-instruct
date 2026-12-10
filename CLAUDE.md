@@ -10,7 +10,7 @@ Die veröffentlichte Seite (GitHub Pages) ist **verschlüsselt** und liegt hinte
 1. Prüfen, ob `LERNPORTAL_PASSWORT` gesetzt ist (Umgebungsvariable der Sitzung). Fehlt sie, den Nutzer bitten, sie in den Einstellungen der Cloud-Umgebung einzutragen
    (Umgebungsmenü in der Titelleiste → Bearbeiten → Umgebungsvariablen). Das Passwort nie im Chat erfragen und nie ins Repository schreiben.
 2. `node lernseiten/zugang/zugang.mjs auspacken` stellt `lernseiten/klar/` her.
-3. Arbeiten wie gewohnt, siehe `lernseiten/klar/README.md` (`cd lernseiten/klar && node tools/build.mjs`, Tests mit `node tools/test-live.mjs`).
+3. Arbeiten wie gewohnt, siehe `lernseiten/klar/README.md` (`cd lernseiten/klar && node tools/build.mjs`, Tests gezielt mit `node tools/pruefen.mjs <Bereich…>`, z. B. `pruefen.mjs met pneusim`; ohne Angabe läuft alles, ca. 20 Minuten; Bereiche siehe `lernseiten/klar/README.md`).
 4. `node lernseiten/zugang/zugang.mjs einpacken`, dann `node lernseiten/zugang/zugang.mjs pruefe`; erst danach committen. **Klartext nie committen**
    (`lernseiten/klar/` nie mit `git add -f` hinzufügen).
 
