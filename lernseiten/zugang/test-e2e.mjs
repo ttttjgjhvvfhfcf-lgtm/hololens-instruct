@@ -253,8 +253,9 @@ try {
         /* 4) Jede Seite so wie vorher: Text gleich dem lokal geöffneten Klartext --------------------- */
         const Q = '?zeit=2026-11-24T10:15';
         // manche Seiten zeigen eine zufällige Formel; ausgenommen die Apps unter apps/: Mit einem festen Zufallswert bleibt die Meme-Arcade in einer Schleife hängen, ihre Seite lädt dann nie.
+        // Das Halbleiterlabor (apps/halbleiterlabor.html) zeigt einen zufälligen Spruch und braucht den festen Wert, sonst unterscheiden sich die beiden Aufrufe fast immer.
         // Rahmen (iframe) bleiben auch ausgenommen: Das Skript läuft zuerst im leeren Anfangsdokument (about:blank), dessen Fenster beim Laden der App gleichen Ursprungs weiterlebt.
-        const festerZufall = () => { if (window !== window.top || /\/apps\//.test(location.pathname)) return; Math.random = () => 0.42; };
+        const festerZufall = () => { if (window !== window.top || /\/apps\/(?!halbleiterlabor\.html$)/.test(location.pathname)) return; Math.random = () => 0.42; };
         const vk = await neuerKontext();                              // eigener angemeldeter Browser ohne Verlauf (zuletzt geöffnet, letzte Suchen)
         await vk.ctx.addInitScript(festerZufall);
         const vp = await vk.ctx.newPage();
@@ -266,9 +267,10 @@ try {
         const lokal = await browser.newContext({ viewport: { width: 1280, height: 800 } });
         await lokal.addInitScript(festerZufall);
         const alle = seiten;
-        const verschiedeneSeiten = [], leer = [];
-        // Die Simulationen (sim/) sind Animationen: Winkel und Spannungen ändern sich laufend. Dort zählt der Text ohne Zahlen.
-        const zahlenlos = (t) => t.replace(/-?\d+(?:[.,]\d+)?/g, '#').replace(/\s+/g, ' ');
+        const verschiedeneSeiten = [], nurZahlen = [], leer = [];
+        // Seiten mit laufenden Anzeigen (Simulationen und Erklär-Animationen: Winkel, Spannungen, Drehzahl, Schlupf; TIA-Sim: Zykluszähler und Taktmerker TRUE/FALSE) zeigen bei zwei Aufrufen
+        // nie genau dieselben Zahlen. Ein Unterschied nur in Zahlen und Wahrheitswerten zählt darum nicht als Fehler (jede Datei ist oben schon Byte für Byte verglichen); die Seiten werden genannt.
+        const zahlenlos = (t) => t.replace(/-?\d+(?:[.,]\d+)?/g, '#').replace(/\b(?:TRUE|FALSE)\b/g, '#').replace(/\s+/g, ' ');
         const text = async (pg, url) => { await pg.goto(url, { waitUntil: 'load' }); await pg.waitForTimeout(500); return pg.evaluate(() => { document.querySelectorAll('#konto,#hub-konto').forEach((e) => e.remove()); return document.body.innerText.replace(/\s+/g, ' ').trim(); }); };
         const EDELWORT = 'apps/edelwort/spiel.html';   // holt sein Wörterbuch mit fetch: per file:// (Vergleichsseite) geht das nicht; es wird darum unten für sich geprüft
         for (const p of alle) {
@@ -277,10 +279,12 @@ try {
           const lp = await lokal.newPage();
           const b = await text(lp, pathToFileURL(path.join(KLAR, p)).href + Q);
           await lp.close();
-          if (a !== b && !(/(^|\/)sim\//.test(p) && zahlenlos(a) === zahlenlos(b))) { let i = 0; while (a[i] === b[i]) i++; verschiedeneSeiten.push(`${p} @${i}: [${a.slice(Math.max(0, i - 30), i + 50)}] <> [${b.slice(Math.max(0, i - 30), i + 50)}]`); }
+          if (a !== b && zahlenlos(a) === zahlenlos(b)) nurZahlen.push(p);
+          else if (a !== b) { let i = 0; while (a[i] === b[i]) i++; verschiedeneSeiten.push(`${p} @${i}: [${a.slice(Math.max(0, i - 30), i + 50)}] <> [${b.slice(Math.max(0, i - 30), i + 50)}]`); }
           if (a.length < 100) leer.push(p);
         }
         await lokal.close();
+        if (nurZahlen.length) console.log(`  Hinweis: bei ${nurZahlen.length} Seiten unterscheiden sich nur laufende Zahlen (${nurZahlen.join(', ')})`);
         if (alle.includes(EDELWORT)) {
           await vp.goto(BASE + EDELWORT, { waitUntil: 'load' });
           const geladen = await vp.waitForFunction(() => { const s = document.getElementById('screen'); return !!s && !!s.innerText && !/Wörterbuch wird geladen/.test(s.innerText); }, null, { timeout: 20000 }).then(() => true, () => false);
@@ -288,7 +292,7 @@ try {
           ok(/Tagesrätsel starten/.test(et) && !/ließ sich nicht laden/.test(et), 'Edelwort holt sein Wörterbuch über den Service Worker (entschlüsselt, Startseite da)', et.slice(0, 80));
         }
         ok(leer.length === 0, `alle ${alle.length} Seiten haben Inhalt`, leer.join(', '));
-        ok(verschiedeneSeiten.length === 0, `alle ${alle.length} Seiten zeigen denselben Text wie ohne Anmeldung (Edelwort wird oben für sich geprüft)`, verschiedeneSeiten.join(' | '));
+        ok(verschiedeneSeiten.length === 0, `alle ${alle.length} Seiten zeigen denselben Text wie ohne Anmeldung (bis auf laufende Zahlen; Edelwort wird oben für sich geprüft)`, verschiedeneSeiten.join(' | '));
         ok(vk.fehler.length === 0, 'keine Fehler beim Aufruf aller Seiten', vk.fehler.slice(0, 5).join(' | '));
         await vk.ctx.close();
         if (!LIVE) {
