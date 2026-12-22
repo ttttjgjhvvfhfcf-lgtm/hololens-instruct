@@ -62,6 +62,24 @@ r = run(['einpacken'], env);
 ok(/0 neu oder geändert, 0 entfernt/.test(r.stdout), 'zweites einpacken ändert nichts');
 ok(fs.readdirSync(path.join(L, 'inhalt')).map((f) => fs.readFileSync(path.join(L, 'inhalt', f)).toString('base64')).join() === vorher, 'Ausgabe ist byte-gleich');
 
+// aenderungen: Unterschied zwischen klar/ und dem verschlüsselten Bestand
+r = run(['aenderungen'], env);
+ok(r.status === 0 && /stimmen überein/.test(r.stdout), 'aenderungen: nach dem Einpacken keine Unterschiede');
+ok(JSON.stringify(JSON.parse(run(['aenderungen', '--json'], env).stdout)) === '{"neu":[],"geaendert":[],"entfernt":[]}', 'aenderungen --json: leere Listen');
+ok(run(['aenderungen']).status !== 0, 'aenderungen braucht das Passwort');
+schreibe('faecher/aee/drehstrom.html', '<title>Drehstrom Einheit 1</title><p>Sternschaltung geändert</p>');
+schreibe('faecher/aee/neu.html', '<title>Neue Seite</title>');
+schreibe('tools/__pycache__/y.pyc', 'bleibt unbeachtet');
+fs.rmSync(path.join(L, 'klar', 'shared', 'hub.js'));
+const aend = JSON.parse(run(['aenderungen', '--json'], env).stdout);
+ok(JSON.stringify(aend) === '{"neu":["faecher/aee/neu.html"],"geaendert":["faecher/aee/drehstrom.html"],"entfernt":["shared/hub.js"]}', 'aenderungen --json: neu, geändert und entfernt (ohne __pycache__)');
+ok(/neu \(1\):\n  faecher\/aee\/neu\.html/.test(run(['aenderungen'], env).stdout), 'aenderungen: lesbare Ausgabe');
+// zurücksetzen, damit die folgenden Prüfungen vom bekannten Stand ausgehen
+schreibe('faecher/aee/drehstrom.html', '<title>Drehstrom Einheit 1</title><p>Sternschaltung äöü</p>');
+fs.rmSync(path.join(L, 'klar', 'faecher', 'aee', 'neu.html'));
+schreibe('shared/hub.js', 'console.log("hub")');
+ok(/stimmen überein/.test(run(['aenderungen'], env).stdout), 'aenderungen: nach dem Zurücksetzen wieder gleich');
+
 // Export für ein neues Repository
 const neu = path.join(tmp, 'neues-repo');
 ok(run(['export']).status !== 0, 'export ohne Zielordner wird verweigert');

@@ -38,7 +38,7 @@ shared/zugang-kern.js   Kryptokern (Browser, Service Worker, Node)
 shared/zugang.json      erlaubte Domain und die Schlüsselhülle (kein Geheimnis ohne das Passwort)
 shared/icons/           Seiten-Symbole (öffentlich)
 inhalt/<hash>.enc       alle Dateien des Portals, verschlüsselt; der Dateiname verbirgt den Pfad
-zugang/zugang.mjs       Kommandozeile: einpacken, auspacken, pruefe, passwort, export, init
+zugang/zugang.mjs       Kommandozeile: einpacken, auspacken, pruefe, aenderungen, passwort, export, init
 zugang/test-*.mjs       Tests (Kern, Kommandozeile, Browser)
 klar/                   Klartext des Portals – NICHT im Git (nur .gitignore), siehe unten
 ```
@@ -60,6 +60,8 @@ git add lernseiten && git commit                            # klar/ ist vom Git 
 ```
 
 `einpacken` ändert nur Dateien, deren Inhalt sich geändert hat (gleicher Inhalt ergibt dieselbe verschlüsselte Datei), der Git-Verlauf bleibt klein.
+`aenderungen` (mit `--json` maschinenlesbar) listet, was sich in `klar/` gegenüber dem verschlüsselten Bestand geändert hat (neu, geändert, entfernt), ohne etwas zu schreiben; darauf bauen `node tools/pruefen.mjs --auto`
+(wählt die passenden Tests) und `node tools/liefern.mjs` (einpacken bis Live-Vergleich in einem Befehl) in `klar/` auf, siehe `klar/README.md`, Abschnitt „Schnellweg“.
 `pruefe` schlägt an, wenn etwas Lesbares im veröffentlichten Ordner liegt, ein Passwort oder Schlüssel darin steht oder `klar/` und `inhalt/` auseinanderlaufen.
 **Nie `klar/` mit `git add -f` hinzufügen.**
 

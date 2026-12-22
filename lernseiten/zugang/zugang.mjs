@@ -4,6 +4,7 @@
 //   node lernseiten/zugang/zugang.mjs auspacken [--ueberschreiben]   inhalt/ -> klar/   (am Anfang jeder Sitzung, die etwas ändern will)
 //   node lernseiten/zugang/zugang.mjs einpacken                      klar/ -> inhalt/   (nach jeder Änderung, vor dem Commit)
 //   node lernseiten/zugang/zugang.mjs pruefe                         prüft, dass nur Erlaubtes öffentlich ist und alles entschlüsselbar ist
+//   node lernseiten/zugang/zugang.mjs aenderungen [--json]           listet, was sich in klar/ gegenüber dem verschlüsselten Bestand (inhalt/) geändert hat (neu, geändert, entfernt)
 //   node lernseiten/zugang/zugang.mjs init [--domain d]              erstmalig: Schlüssel und Passwort erzeugen
 //   node lernseiten/zugang/zugang.mjs export <leerer Ordner>         nur das Öffentliche (verschlüsselt) für ein neues Repository herauskopieren
 //   node lernseiten/zugang/zugang.mjs passwort [--passwort neu]      neues Passwort UND neuer Schlüssel (alle Dateien werden neu verschlüsselt)
@@ -140,6 +141,33 @@ async function einpacken(K, konf) {
   fs.writeFileSync(path.join(PUB, '.nojekyll'), '');
   fs.writeFileSync(path.join(PUB, '404.html'), vorlage404(konf.name));
   console.log(`eingepackt: ${pfade.length} Dateien (${(gesamt / 1024).toFixed(0)} KiB verschlüsselt), ${neu} neu oder geändert, ${weg} entfernt`);
+}
+
+/* ── aenderungen ───────────────────────────────────────────────────────────── */
+// Was ist in klar/ anders als im verschlüsselten Bestand? Maßgeblich ist inhalt/ (das, was im Repository steht), nicht ein gemerkter Stand: Das gilt in jeder Sitzung und nach jedem Zusammenführen.
+async function aenderungen(K, json) {
+  const S = await Kern.schluessel(K);
+  const verz = path.join(INHALT, (await S.dateiname(VERZEICHNIS)) + '.enc');
+  let liste = [];
+  if (fs.existsSync(verz)) {
+    try { liste = JSON.parse(Buffer.from(await S.entschluesseln(VERZEICHNIS, fs.readFileSync(verz))).toString('utf8')).dateien; }
+    catch (e) { aus('Die Dateiliste lässt sich nicht entschlüsseln (falscher Schlüssel?).'); }
+  }
+  const imBestand = new Set(liste);
+  const inKlar = baum(KLAR).filter((p) => !NICHT_PACKEN.some((re) => re.test(p)));
+  const r = { neu: [], geaendert: [], entfernt: [] };
+  for (const p of inKlar) {
+    if (!imBestand.has(p)) { r.neu.push(p); continue; }
+    let alt = null;
+    try { alt = await S.entschluesseln(p, fs.readFileSync(path.join(INHALT, (await S.dateiname(p)) + '.enc'))); } catch (e) { /* fehlt oder defekt: gilt als geändert */ }
+    if (!alt || !gleich(fs.readFileSync(path.join(KLAR, p)), alt)) r.geaendert.push(p);
+  }
+  const jetzt = new Set(inKlar);
+  for (const p of liste) if (!jetzt.has(p)) r.entfernt.push(p);
+  if (json) { console.log(JSON.stringify(r)); return; }
+  const n = r.neu.length + r.geaendert.length + r.entfernt.length;
+  if (!n) { console.log('klar/ und inhalt/ stimmen überein (nichts zu packen).'); return; }
+  for (const [kopf, l] of [['neu', r.neu], ['geändert', r.geaendert], ['entfernt', r.entfernt]]) if (l.length) console.log(`${kopf} (${l.length}):\n  ` + l.join('\n  '));
 }
 
 /* ── auspacken ─────────────────────────────────────────────────────────────── */
@@ -283,6 +311,8 @@ if (befehl === 'init') {
   const konf = konfLesen(); await einpacken(await schluesselHolen(konf), konf);
 } else if (befehl === 'auspacken') {
   const konf = konfLesen(); await auspacken(await schluesselHolen(konf), flag('ueberschreiben'));
+} else if (befehl === 'aenderungen') {
+  const konf = konfLesen(); await aenderungen(await schluesselHolen(konf), flag('json'));
 } else if (befehl === 'pruefe') {
   const konf = konfLesen();
   const hat = process.env.LERNPORTAL_PASSWORT || process.env.LERNPORTAL_SCHLUESSEL;
