@@ -288,7 +288,18 @@ try {
         // Seiten mit laufenden Anzeigen (Simulationen und Erklär-Animationen: Winkel, Spannungen, Drehzahl, Schlupf; TIA-Sim: Zykluszähler und Taktmerker TRUE/FALSE) zeigen bei zwei Aufrufen
         // nie genau dieselben Zahlen. Ein Unterschied nur in Zahlen und Wahrheitswerten zählt darum nicht als Fehler (jede Datei ist oben schon Byte für Byte verglichen); die Seiten werden genannt.
         const zahlenlos = (t) => t.replace(/-?\d+(?:[.,]\d+)?/g, '#').replace(/\b(?:TRUE|FALSE)\b/g, '#').replace(/\s+/g, ' ');
-        const text = async (pg, url) => { await pg.goto(url, { waitUntil: 'load' }); await pg.waitForTimeout(500); return pg.evaluate(() => { document.querySelectorAll('#konto,#hub-konto').forEach((e) => e.remove()); return document.body.innerText.replace(/\s+/g, ' ').trim(); }); };
+        // Zwei Dinge gehören bewusst nicht zum Vergleich: Die Leiste der Lernseiten verdichtet sich, sobald sie angemeldet („Abmelden“, „Merken“) zu voll wird, und lässt dann „Springe zu“ weg
+        // (hub.js, Stufe hub-k1); und die Startseite lässt Karten und Buchstaben außerhalb des Bildes unberührt (content-visibility:auto), die innerText dann nicht liefert, je nach Zeitpunkt
+        // mehr oder weniger. Darum wird „Springe zu“ entfernt und für den Vergleich alles sichtbar gemacht.
+        const text = async (pg, url) => {
+          await pg.goto(url, { waitUntil: 'load' }); await pg.waitForTimeout(500);
+          return pg.evaluate(() => {
+            document.querySelectorAll('#konto,#hub-konto').forEach((e) => e.remove());
+            document.querySelectorAll('.nav-label').forEach((l) => { if (/^Springe/.test(l.textContent.trim())) l.remove(); });
+            const s = document.createElement('style'); s.textContent = '*{content-visibility:visible !important}'; document.head.appendChild(s);
+            return document.body.innerText.replace(/\s+/g, ' ').trim();
+          });
+        };
         const EDELWORT = 'apps/edelwort/spiel.html';   // holt sein Wörterbuch mit fetch: per file:// (Vergleichsseite) geht das nicht; es wird darum unten für sich geprüft
         for (const p of alle) {
           const a = await text(vp, BASE + p + Q);
