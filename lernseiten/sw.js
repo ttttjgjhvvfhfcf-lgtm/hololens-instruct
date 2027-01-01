@@ -85,6 +85,11 @@ function nichtGefunden(nav) {
 // Sonst wartet jede Seite eine Rückfrage lang auf ihre Schrift und springt von der Ersatzschrift um (gemessen bei 80–150 ms Rückfragezeit: Schrift beim ersten Zeichnen nie rechtzeitig da).
 var SCHRIFT = /^shared\/(?:fonts|katex\/fonts)\/[^\/]+\.woff2$/;
 
+// Große Textdateien liegen zusätzlich gzip-komprimiert und verschlüsselt unter <Pfad>.gz (Begleitdatei, zugang.mjs: KOMPRIMIERT, dieselbe Liste). Verschlüsselte Dateien lassen sich nicht
+// komprimieren, der Suchindex (shared/daten.js, über 3 MB) käme sonst bei jeder Veröffentlichung und bei der ersten Anmeldung in voller Größe; so sind es rund 0,9 MB. Fehlt die Begleitdatei
+// oder misslingt etwas (kein DecompressionStream, Fehler beim Entschlüsseln oder Entpacken), gilt der gewohnte Weg über die Datei selbst, der auch die Abmeldung bei falschem Schlüssel kennt.
+var KOMPRIMIERT = ['shared/daten.js'];
+
 // Verschlüsselte Datei holen: immer beim Server nachfragen (ETag), nur ohne Netz aus dem Zwischenspeicher; schnell = Browser-Cache zulassen (nur für Schriften)
 function holen(url, schnell) {
   return fetch(url, schnell ? undefined : { cache: 'no-cache' }).then(function (a) {
@@ -106,6 +111,20 @@ function bestandUrl(st, pfad) {
   return st.s.dateiname(pfad).then(function (name) { return URSPRUNG + BASIS + 'inhalt/' + name + '.enc'; });
 }
 
+// Antwort aus der Begleitdatei (gzip) oder null, wenn es sie nicht gibt oder etwas schiefgeht
+function komprimiert(st, rel) {
+  if (KOMPRIMIERT.indexOf(rel) < 0 || typeof DecompressionStream !== 'function') return Promise.resolve(null);
+  var gz = rel + '.gz';
+  return bestandUrl(st, gz).then(function (u2) { return holen(u2, false); }).then(function (a) {
+    if (!a || !a.ok) return null;
+    return a.arrayBuffer().then(function (buf) { return st.s.entschluesseln(gz, new Uint8Array(buf)); }).then(function (z) {
+      return new Response(new Response(z).body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+    }).then(function (klar) {
+      return new Response(klar, { status: 200, headers: { 'Content-Type': Kern.typ(rel), 'X-Content-Type-Options': 'nosniff' } });
+    });
+  }).catch(function () { return null; });
+}
+
 function bedienen(req, u, rel) {
   var nav = req.mode === 'navigate';
   return aktuell().then(function (st) {
@@ -115,24 +134,29 @@ function bedienen(req, u, rel) {
       }
       return nav ? zurAnmeldung(rel, u.search, false) : text(401, 'Bitte anmelden.');
     }
-    return bestandUrl(st, rel).then(function (u2) { return holen(u2, SCHRIFT.test(rel)); }).then(function (a) {
-      if (!a) return keinNetz(nav, 'Diese Seite wurde auf diesem Gerät noch nicht geöffnet und ist darum nicht gespeichert.');
-      if (a.status === 404) {
-        // Fehlt die Datei, oder passt der Schlüssel zu keinem Bestand mehr? Die Dateiliste ist immer da, wenn der Schlüssel stimmt.
-        return bestandUrl(st, '.verzeichnis').then(holen).then(function (v) {
-          return v && v.status === 404 ? ungueltig(rel, u, nav) : nichtGefunden(nav);
-        });
-      }
-      if (!a.ok) {
-        var fs = a.status >= 400 && a.status < 600 ? a.status : 502;
-        return nav ? hinweis(fs, 'fehler', 'Seite nicht erreichbar', 'Der Server hat gerade mit einem Fehler geantwortet (' + fs + '). Bitte gleich noch einmal versuchen.', true)
-                   : text(502, 'Fehler beim Laden (' + a.status + ').');
-      }
-      return a.arrayBuffer().then(function (buf) {
-        return st.s.entschluesseln(rel, new Uint8Array(buf)).then(function (klar) {
-          return new Response(klar, { status: 200, headers: { 'Content-Type': Kern.typ(rel), 'X-Content-Type-Options': 'nosniff' } });
-        }, function () { return ungueltig(rel, u, nav); });
+    return komprimiert(st, rel).then(function (schnell) { return schnell || normal(u, rel, st, nav); });
+  });
+}
+
+// Der gewohnte Weg: die verschlüsselte Datei holen und entschlüsseln
+function normal(u, rel, st, nav) {
+  return bestandUrl(st, rel).then(function (u2) { return holen(u2, SCHRIFT.test(rel)); }).then(function (a) {
+    if (!a) return keinNetz(nav, 'Diese Seite wurde auf diesem Gerät noch nicht geöffnet und ist darum nicht gespeichert.');
+    if (a.status === 404) {
+      // Fehlt die Datei, oder passt der Schlüssel zu keinem Bestand mehr? Die Dateiliste ist immer da, wenn der Schlüssel stimmt.
+      return bestandUrl(st, '.verzeichnis').then(holen).then(function (v) {
+        return v && v.status === 404 ? ungueltig(rel, u, nav) : nichtGefunden(nav);
       });
+    }
+    if (!a.ok) {
+      var fs = a.status >= 400 && a.status < 600 ? a.status : 502;
+      return nav ? hinweis(fs, 'fehler', 'Seite nicht erreichbar', 'Der Server hat gerade mit einem Fehler geantwortet (' + fs + '). Bitte gleich noch einmal versuchen.', true)
+                 : text(502, 'Fehler beim Laden (' + a.status + ').');
+    }
+    return a.arrayBuffer().then(function (buf) {
+      return st.s.entschluesseln(rel, new Uint8Array(buf)).then(function (klar) {
+        return new Response(klar, { status: 200, headers: { 'Content-Type': Kern.typ(rel), 'X-Content-Type-Options': 'nosniff' } });
+      }, function () { return ungueltig(rel, u, nav); });
     });
   });
 }

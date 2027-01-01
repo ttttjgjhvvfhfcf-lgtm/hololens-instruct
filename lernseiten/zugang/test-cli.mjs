@@ -144,6 +144,64 @@ ok(fs.readdirSync(path.join(L, 'inhalt')).sort().join() !== alteNamen, 'alle Dat
 ok(run(['pruefe'], env).status !== 0, 'altes Passwort geht nicht mehr');
 ok(run(['pruefe'], { LERNPORTAL_PASSWORT: pw2 }).status === 0, 'neues Passwort geht');
 
+// Begleitdatei (gzip) für große Textdateien, Liste KOMPRIMIERT: derselbe Eintrag in zugang.mjs und sw.js
+{
+  const env2 = { LERNPORTAL_PASSWORT: pw2 };
+  const liste = (t) => /KOMPRIMIERT\s*=\s*\[([^\]]*)\]/.exec(t)?.[1].replace(/\s/g, '');
+  ok(liste(fs.readFileSync(path.join(PUB, 'sw.js'), 'utf8')) === liste(fs.readFileSync(path.join(L, 'zugang', 'zugang.mjs'), 'utf8')) && /daten\.js/.test(liste(fs.readFileSync(path.join(PUB, 'sw.js'), 'utf8'))),
+    'KOMPRIMIERT in sw.js und zugang.mjs nennt dieselben Dateien (shared/daten.js)');
+  const { gunzipSync, gzipSync } = await import('node:zlib');
+  const Kern = (await import(path.join(L, 'shared', 'zugang-kern.js'))).default;
+  const K2 = await (async () => { const k = JSON.parse(fs.readFileSync(path.join(L, 'shared', 'zugang.json'), 'utf8')); return Kern.huelleOeffnen(pw2, k.huelle); })();
+  const S2 = await Kern.schluessel(K2);
+  const gzPfad = async () => path.join(L, 'inhalt', (await S2.dateiname('shared/daten.js.gz')) + '.enc');
+  const text1 = 'window.LERN={"sektionen":[' + Array.from({ length: 4000 }, (_, i) => `{"h":"Überschrift ${i}","t":"Text mit Umlauten äöüß und Zahlen ${i * 7} ${'Wort '.repeat(i % 9)}"}`).join(',') + ']};\n';
+  schreibe('shared/daten.js', text1);
+  const vorDaten = fs.readdirSync(path.join(L, 'inhalt')).length;
+  r = run(['einpacken'], env2);
+  ok(r.status === 0 && fs.readdirSync(path.join(L, 'inhalt')).length === vorDaten + 2, 'einpacken: daten.js und ihre Begleitdatei liegen in inhalt/ (zwei neue Dateien)');
+  ok(fs.existsSync(await gzPfad()), 'die Begleitdatei liegt unter dem Namen von shared/daten.js.gz');
+  const lies = async () => gunzipSync(Buffer.from(await S2.entschluesseln('shared/daten.js.gz', fs.readFileSync(await gzPfad())))).toString('utf8');
+  ok(await lies() === text1, 'entschlüsselt und entpackt ergibt die Begleitdatei genau shared/daten.js');
+  ok(fs.statSync(await gzPfad()).size < text1.length / 3, `die Begleitdatei ist deutlich kleiner (${fs.statSync(await gzPfad()).size} statt ${text1.length} Byte)`);
+  const verz = JSON.parse(Buffer.from(await S2.entschluesseln('.verzeichnis', fs.readFileSync(path.join(L, 'inhalt', (await S2.dateiname('.verzeichnis')) + '.enc')))).toString('utf8'));
+  ok(verz.dateien.includes('shared/daten.js') && !verz.dateien.some((d) => /\.gz$/.test(d)), 'die Dateiliste nennt daten.js, aber nicht die Begleitdatei');
+  ok(run(['pruefe'], env2).status === 0, 'pruefe ist mit Begleitdatei in Ordnung');
+  ok(/stimmen überein/.test(run(['aenderungen'], env2).stdout), 'aenderungen kennt die Begleitdatei nicht (nichts zu packen)');
+  r = run(['einpacken'], env2);
+  ok(/0 neu oder geändert, 0 entfernt/.test(r.stdout), 'zweites einpacken ändert auch die Begleitdatei nicht');
+  // Eine vorhandene Begleitdatei, die zum Inhalt passt, bleibt (auch wenn eine andere zlib-Version sie anders packen würde)
+  const andersGepackt = await S2.verschluesseln('shared/daten.js.gz', gzipSync(Buffer.from(text1), { level: 1 }));
+  fs.writeFileSync(await gzPfad(), andersGepackt);
+  r = run(['einpacken'], env2);
+  ok(/0 neu oder geändert/.test(r.stdout) && Buffer.compare(fs.readFileSync(await gzPfad()), andersGepackt) === 0, 'passende Begleitdatei bleibt unverändert (keine neuen Megabyte im Git-Verlauf)');
+  // Fehlt sie oder gehört sie zu altem Inhalt, meldet pruefe es, und einpacken stellt sie wieder her
+  fs.writeFileSync(await gzPfad(), await S2.verschluesseln('shared/daten.js.gz', gzipSync(Buffer.from('alter Inhalt'))));
+  r = run(['pruefe'], env2);
+  ok(r.status !== 0 && /Begleitdatei shared\/daten\.js\.gz entpackt nicht/.test(r.stderr), 'pruefe erkennt eine Begleitdatei mit altem Inhalt');
+  r = run(['einpacken'], env2);
+  ok(/1 neu oder geändert/.test(r.stdout) && await lies() === text1 && run(['pruefe'], env2).status === 0, 'einpacken ersetzt die veraltete Begleitdatei');
+  fs.unlinkSync(await gzPfad());
+  r = run(['pruefe'], env2);
+  ok(r.status !== 0 && /Begleitdatei fehlt in inhalt\/: shared\/daten\.js\.gz/.test(r.stderr), 'pruefe erkennt eine fehlende Begleitdatei');
+  run(['einpacken'], env2);
+  ok(run(['pruefe'], env2).status === 0 && await lies() === text1, 'einpacken legt die fehlende Begleitdatei wieder an');
+  // Geänderte daten.js: neue Begleitdatei; gelöschte daten.js: beide weg
+  const text2 = text1.replace('Überschrift 5"', 'Überschrift fünf"');
+  schreibe('shared/daten.js', text2);
+  r = run(['einpacken'], env2);
+  ok(/2 neu oder geändert/.test(r.stdout) && await lies() === text2, 'geänderte daten.js: auch die Begleitdatei wird erneuert');
+  fs.unlinkSync(path.join(L, 'klar', 'shared', 'daten.js'));
+  r = run(['einpacken'], env2);
+  ok(/2 entfernt/.test(r.stdout) && fs.readdirSync(path.join(L, 'inhalt')).length === vorDaten && run(['pruefe'], env2).status === 0, 'ohne daten.js verschwindet auch die Begleitdatei');
+  // Der Export enthält die Begleitdatei (sie ist öffentlicher Chiffretext wie alles in inhalt/)
+  schreibe('shared/daten.js', text1);
+  run(['einpacken'], env2);
+  const neu2 = path.join(tmp, 'neues-repo-2');
+  run(['export', neu2]);
+  ok(fs.existsSync(path.join(neu2, 'inhalt', path.basename(await gzPfad()))), 'der Export enthält die Begleitdatei');
+}
+
 fs.rmSync(tmp, { recursive: true, force: true });
 console.log(`\n${n - fehl}/${n} Prüfungen bestanden`);
 process.exit(fehl ? 1 : 0);
