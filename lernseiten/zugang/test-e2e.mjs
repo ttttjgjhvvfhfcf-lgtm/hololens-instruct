@@ -37,6 +37,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zugang-e2e-'));
 const SITE = path.join(tmp, 'site', BASISPFAD.replace(/^\/|\/$/g, ''));
 let server = null, BASE = LIVE;
 const log = [];
+const sperre = new Map();   // Pfad -> 'fehlt' (404) oder 'kaputt' (Bytes, die sich nicht entschlüsseln lassen): für die Prüfung, dass die Begleitdatei von daten.js entbehrlich ist
 if (!LIVE) {
   fs.cpSync(PUB, SITE, { recursive: true, filter: (src) => src !== KLAR && !src.startsWith(KLAR + path.sep) });
   server = http.createServer((req, res) => {
@@ -44,6 +45,9 @@ if (!LIVE) {
     const p = decodeURIComponent(u.pathname);
     log.push(p);
     const gesendet = (status, body, typ, extra = {}) => { res.writeHead(status, { 'Content-Type': typ, 'Cache-Control': 'max-age=600', ...extra }); res.end(body); };
+    const sp = sperre.get(p);
+    if (sp === 'fehlt') return gesendet(404, fs.readFileSync(path.join(SITE, '404.html')), 'text/html; charset=utf-8');
+    if (sp === 'kaputt') return gesendet(200, Buffer.concat([Buffer.from([0x4c, 0x50, 1]), crypto.randomBytes(300)]), 'application/octet-stream', { ETag: '"kaputt"' });
     if (p === BASISPFAD.slice(0, -1)) { res.writeHead(301, { Location: BASISPFAD }); return res.end(); }
     let f = null;
     if (p.startsWith(BASISPFAD)) {
@@ -199,6 +203,19 @@ try {
     ok((await page.textContent('.konto-name')) === 'Max Muster', 'Portal zeigt den Namen neben Abmelden');
     ok((await page.locator('.fach').count()) >= 1, 'Portal zeigt die Fächer');
 
+    // Der Suchindex (shared/daten.js, über 3 MB) kommt über die gzip-Begleitdatei (shared/daten.js.gz, sw.js: KOMPRIMIERT): Inhalt und Inhaltstyp wie vorher, aber ein Viertel der Bytes
+    const dj = await page.evaluate(async (u) => {
+      const a = await fetch(u), b = new Uint8Array(await a.arrayBuffer());
+      return { s: a.status, t: a.headers.get('content-type'), n: b.length, h: [...new Uint8Array(await crypto.subtle.digest('SHA-256', b))].map((x) => x.toString(16).padStart(2, '0')).join('') };
+    }, BASE + 'shared/daten.js');
+    ok(dj.s === 200 && /^text\/javascript/.test(dj.t) && dj.n > 100000 && (LIVE || dj.h === sha(fs.readFileSync(path.join(KLAR, 'shared', 'daten.js')))), 'daten.js kommt entschlüsselt und entpackt byte-gleich an (auch über die Begleitdatei)', JSON.stringify(dj));
+    const gzDatei = 'inhalt/' + (await S.dateiname('shared/daten.js.gz')) + '.enc', datenDatei = 'inhalt/' + (await S.dateiname('shared/daten.js')) + '.enc';
+    if (!LIVE) {
+      const gr = fs.statSync(path.join(SITE, gzDatei)).size, pr = fs.statSync(path.join(SITE, datenDatei)).size;
+      ok(log.includes(BASISPFAD + gzDatei) && !log.includes(BASISPFAD + datenDatei), 'der Suchindex kommt über die komprimierte Begleitdatei, nicht in voller Größe', `gz ${log.includes(BASISPFAD + gzDatei)}, voll ${log.includes(BASISPFAD + datenDatei)}`);
+      ok(gr < pr / 2.5, `die Begleitdatei des Suchindex ist viel kleiner (${Math.round(gr / 1024)} statt ${Math.round(pr / 1024)} KiB)`);
+    }
+
     // Suche und Sprung zum Treffer
     await page.fill('#q', 'Sternschaltung');
     await page.waitForSelector('#results a.res');
@@ -318,6 +335,24 @@ try {
         ok(!log.slice(vorSchrift).includes(schriftName), 'Schriftdatei: beim zweiten Seitenwechsel keine Rückfrage beim Server (sonst käme die Schrift nach dem ersten Zeichnen und der Text spränge)', log.slice(vorSchrift).filter((u) => /\.woff2|inhalt\//.test(u)).length + ' Abrufe');
       }
 
+      /* 4c) Die Begleitdatei von daten.js fehlt oder ist defekt: der Suchindex kommt trotzdem (über die Datei selbst), und man bleibt angemeldet ------ */
+      for (const art of ['fehlt', 'kaputt']) {
+        sperre.set(BASISPFAD + gzDatei, art);
+        const k = await neuerKontext();
+        const p = await k.ctx.newPage();
+        await p.goto(BASE); await p.waitForSelector('#form'); await p.evaluate(() => navigator.serviceWorker.ready);
+        await idbSchreiben(p, { k: [...K], email: EMAIL, ablauf: Date.now() + 1e7 });
+        await p.evaluate((e) => localStorage.setItem('lernportal.nutzer', JSON.stringify({ email: e, name: 'Max Muster', ablauf: Date.now() + 1e7 })), EMAIL);
+        log.length = 0;
+        await p.goto(BASE);
+        await p.waitForSelector('#faecher .fach', { timeout: 20000 }).catch(() => {});
+        const da = await p.evaluate(() => ({ fach: document.querySelectorAll('#faecher .fach').length, index: !!window.LERN && window.LERN.sektionen.length }));
+        ok(da.fach >= 1 && da.index > 1000, `Begleitdatei ${art === 'fehlt' ? 'fehlt (404)' : 'ist defekt'}: das Portal lädt den Suchindex über die Datei selbst`, JSON.stringify(da));
+        ok(log.includes(BASISPFAD + datenDatei) && (await idbLesen(p)) !== null, `Begleitdatei ${art === 'fehlt' ? 'fehlt' : 'defekt'}: die Anmeldung bleibt erhalten (kein Abmelden wegen der Begleitdatei)`);
+        await k.ctx.close();
+        sperre.delete(BASISPFAD + gzDatei);
+      }
+
       /* 5) Ohne Netz: bereits geöffnete Seiten kommen aus dem verschlüsselten Zwischenspeicher ------ */
       await page.goto(BASE + 'stundenplan.html');
       await page.waitForSelector('#konto-aus');
@@ -329,6 +364,14 @@ try {
       try { await page.reload({ timeout: 15000 }); await page.waitForSelector('#konto-aus', { timeout: 10000 }); ohneNetz = true; } catch (e) {}
       await ctx.setOffline(false);
       ok(ohneNetz && log.length === vorher, 'ohne Netz lädt eine schon besuchte Seite aus dem Zwischenspeicher (der Server sah nichts)', `Server-Aufrufe: +${log.length - vorher}`);
+
+      // Die Startseite samt Suchindex (aus der Begleitdatei) geht ohne Netz ebenso
+      await page.goto(BASE); await page.waitForSelector('#konto-aus'); await page.waitForLoadState('networkidle').catch(() => {});
+      await ctx.setOffline(true);
+      let startOhneNetz = false;
+      try { await page.reload({ timeout: 15000 }); await page.waitForSelector('#faecher .fach', { timeout: 10000 }); startOhneNetz = true; } catch (e) {}
+      await ctx.setOffline(false);
+      ok(startOhneNetz, 'ohne Netz öffnet die Startseite mit Fächern und Suchindex aus dem Zwischenspeicher');
 
       // Eine Seite, die auf diesem Gerät noch nie geöffnet wurde, ohne Netz: Erklärung statt Fehlerseite des Browsers; mit dem Netz kommt die Seite von selbst.
       // Der Zwischenspeicher wird vorher geleert, damit die Seite sicher „nie geöffnet“ ist (der Lauf über alle Seiten hat sie sonst schon abgelegt).
@@ -343,7 +386,8 @@ try {
       ok(off.status === 503 && off.h1 === 'Kein Netz' && off.knopf && off.start, 'nie geöffnete Seite ohne Netz: Hinweisseite mit „Erneut versuchen“ und Weg zur Startseite', JSON.stringify(off));
       await ctx.setOffline(false);
       await page.waitForSelector('#hub-konto', { timeout: 15000 }).catch(() => {});
-      ok(await page.isVisible('#hub-konto').catch(() => false), 'sobald das Netz zurück ist, lädt die Hinweisseite die Seite von selbst');
+      ok(await page.isVisible('#hub-konto').catch(() => false), 'sobald das Netz zurück ist, lädt die Hinweisseite die Seite von selbst',
+        `${page.url()} | ${await page.title().catch(() => '?')} | h1=${await page.textContent('h1').catch(() => '?')} | online=${await page.evaluate(() => navigator.onLine).catch(() => '?')}`);
 
       // Unbekannte Adresse (angemeldet): eigene Seite mit Weg zur Startseite, Status 404; Bilder und Skripte bekommen nur Text
       const nf2 = await ctx.newPage();

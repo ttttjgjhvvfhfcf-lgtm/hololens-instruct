@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
+import zlib from 'node:zlib';
 import Kern from '../shared/zugang-kern.js';
 
 const HIER = path.dirname(fileURLToPath(import.meta.url));
@@ -24,6 +25,10 @@ const ICONS = path.join(PUB, 'shared', 'icons');   // Seiten-Symbole bleiben öf
 const KONF = path.join(PUB, 'shared', 'zugang.json');
 const VERZEICHNIS = '.verzeichnis';                // Pfad der verschlüsselten Dateiliste
 const MAX_DATEI = 25 * 1024 * 1024;
+// Große Textdateien, die beim Einpacken zusätzlich gzip-komprimiert und verschlüsselt unter <Pfad>.gz abgelegt werden (Begleitdatei; dieselbe Liste steht in sw.js). Verschlüsselte Dateien lassen
+// sich nicht komprimieren, GitHub Pages kann also nichts sparen: shared/daten.js (der Suchindex, über 3 MB) lädt der Service Worker darum über die Begleitdatei, mit einem Viertel der Bytes.
+// Die Begleitdatei steht nicht in der Dateiliste (.verzeichnis) und nicht in klar/: auspacken und aenderungen kennen sie nicht, einpacken und pruefe pflegen sie.
+const KOMPRIMIERT = ['shared/daten.js'];
 
 // Im Klartext-Baum nicht mit verpacken
 const NICHT_PACKEN = [/(^|\/)\.DS_Store$/, /(^|\/)Thumbs\.db$/, /(^|\/)__pycache__(\/|$)/, /\.pyc$/, /(^|\/)node_modules(\/|$)/, /(^|\/)\.git(\/|$)/, /^\.gitignore$/,
@@ -129,6 +134,16 @@ async function einpacken(K, konf) {
     await schreibe(p, daten);
   }
   await schreibe(VERZEICHNIS, Buffer.from(JSON.stringify({ v: 1, dateien: pfade })));
+  for (const p of KOMPRIMIERT) {
+    if (!pfade.includes(p)) continue;
+    const roh = fs.readFileSync(path.join(KLAR, p)), bp = p + '.gz';
+    const name = (await S.dateiname(bp)) + '.enc', ziel = path.join(INHALT, name);
+    // Eine vorhandene Begleitdatei bleibt, solange sie zum Inhalt passt: Die gzip-Ausgabe kann sich zwischen zlib-Versionen ändern, das wären ohne Änderung des Inhalts rund 1 MB neuer Git-Verlauf
+    let behalten = false;
+    if (fs.existsSync(ziel)) { try { behalten = gleich(zlib.gunzipSync(await S.entschluesseln(bp, fs.readFileSync(ziel))), roh); } catch (e) { /* defekt oder anderer Schlüssel: neu erzeugen */ } }
+    if (!behalten) { fs.writeFileSync(ziel, await S.verschluesseln(bp, zlib.gzipSync(roh, { level: 9 }))); neu++; }
+    soll.add(name); gesamt += fs.statSync(ziel).size;
+  }
   let weg = 0;
   for (const f of fs.readdirSync(INHALT)) if (!soll.has(f)) { fs.unlinkSync(path.join(INHALT, f)); weg++; }
 
@@ -237,6 +252,16 @@ async function pruefe(konf, K) {
         try { klar = await S.entschluesseln(p, fs.readFileSync(pf)); } catch (e) { probleme.push(`nicht entschlüsselbar: ${p}`); continue; }
         const k = path.join(KLAR, p);
         if (fs.existsSync(k) && !gleich(fs.readFileSync(k), klar)) probleme.push(`klar/ und inhalt/ unterscheiden sich: ${p} (einpacken vergessen?)`);
+      }
+      // Begleitdateien (gzip, siehe KOMPRIMIERT): müssen da sein und entpackt genau die Datei ergeben, die im Bestand liegt
+      for (const p of KOMPRIMIERT.filter((x) => liste.includes(x))) {
+        const bp = p + '.gz', f = (await S.dateiname(bp)) + '.enc', pf = path.join(INHALT, f);
+        namen.add(f);
+        if (!fs.existsSync(pf)) { probleme.push(`Begleitdatei fehlt in inhalt/: ${bp} (einpacken vergessen?)`); continue; }
+        try {
+          const plain = await S.entschluesseln(p, fs.readFileSync(path.join(INHALT, (await S.dateiname(p)) + '.enc')));
+          if (!gleich(zlib.gunzipSync(await S.entschluesseln(bp, fs.readFileSync(pf))), plain)) probleme.push(`Begleitdatei ${bp} entpackt nicht zu ${p} (einpacken vergessen?)`);
+        } catch (e) { probleme.push(`Begleitdatei ${bp} nicht lesbar: ${e.message}`); }
       }
       for (const f of blobs) if (!namen.has(f)) probleme.push(`überzählige Datei in inhalt/: ${f}`);
       if (fs.existsSync(path.join(KLAR, 'index.html'))) for (const p of baum(KLAR).filter((x) => !NICHT_PACKEN.some((re) => re.test(x)))) if (!liste.includes(p)) probleme.push(`klar/ hat eine Datei, die nicht eingepackt ist: ${p}`);
